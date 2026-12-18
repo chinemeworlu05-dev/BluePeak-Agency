@@ -4,6 +4,7 @@ import ActionButtonPair from './ActionButtonPair';
 
 const CONTACT_EMAIL = 'bluepeakrules@gmail.com';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WEB3FORMS_KEY = import.meta.env.VITE_WEB3FORMS_KEY;
 
 const SERVICE_OPTIONS = [
   'Web Design & Development',
@@ -17,6 +18,7 @@ const INITIAL_FORM = {
   email: '',
   service: '',
   projectDetails: '',
+  botcheck: '',
 };
 
 /**
@@ -26,7 +28,8 @@ const INITIAL_FORM = {
 export default function Contact({ nameInputRef, onBookCall, onSubmitInquiry }) {
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
-  const [submittedData, setSubmittedData] = useState(null);
+  const [submitStatus, setSubmitStatus] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validate = (data) => {
     const nextErrors = {};
@@ -64,31 +67,20 @@ export default function Contact({ nameInputRef, onBookCall, onSubmitInquiry }) {
       });
     }
 
-    if (submittedData) {
-      setSubmittedData(null);
+    if (submitStatus) {
+      setSubmitStatus(null);
     }
-  };
-
-  const buildMailtoHref = (data) => {
-    const source = data || formData;
-    const subject = encodeURIComponent(
-      `Project Inquiry${source.service ? ` — ${source.service}` : ''}`
-    );
-    const body = encodeURIComponent(
-      `Name: ${source.fullName || 'N/A'}\nEmail: ${source.email || 'N/A'}\nService: ${
-        source.service || 'Not specified'
-      }\n\nProject Details:\n${source.projectDetails || ''}`
-    );
-    return `mailto:${CONTACT_EMAIL}?subject=${subject}&body=${body}`;
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (isSubmitting) return;
+
     const validationErrors = validate(formData);
 
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
-      setSubmittedData(null);
+      setSubmitStatus(null);
       return;
     }
 
@@ -103,9 +95,48 @@ export default function Contact({ nameInputRef, onBookCall, onSubmitInquiry }) {
       await onSubmitInquiry(cleanedPayload);
     }
 
-    setSubmittedData(cleanedPayload);
-    setFormData(INITIAL_FORM);
-    setErrors({});
+    if (!WEB3FORMS_KEY) {
+      setSubmitStatus({ type: 'error', message: 'Form is not configured yet. Please try again later.' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    setSubmitStatus(null);
+
+    try {
+      const response = await fetch('https://api.web3forms.com/submit', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          access_key: WEB3FORMS_KEY,
+          subject: `New project inquiry from ${cleanedPayload.fullName}`,
+          from_name: 'Bluepeak Website',
+          replyto: cleanedPayload.email,
+          full_name: cleanedPayload.fullName,
+          email: cleanedPayload.email,
+          service: cleanedPayload.service,
+          message: cleanedPayload.projectDetails,
+          botcheck: formData.botcheck,
+        }),
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.message || 'Submission failed');
+      }
+
+      setFormData(INITIAL_FORM);
+      setErrors({});
+      setSubmitStatus({ type: 'success', message: 'Thanks! Your inquiry was sent successfully.' });
+    } catch {
+      setSubmitStatus({ type: 'error', message: 'Something went wrong. Please try again or email us directly.' });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -148,29 +179,42 @@ export default function Contact({ nameInputRef, onBookCall, onSubmitInquiry }) {
               </a>
             </div>
 
-            <form className="contact-form" onSubmit={handleSubmit} noValidate>
-              <div className="contact-row-two">
-                <div className="form-field">
-                  <label htmlFor="contact-full-name" className="form-label">
-                    Full Name
-                  </label>
-                  <input
-                    ref={nameInputRef}
-                    id="contact-full-name"
-                    name="fullName"
-                    type="text"
-                    value={formData.fullName}
-                    onChange={handleChange}
-                    placeholder="Bluepeak"
-                    aria-invalid={Boolean(errors.fullName)}
-                    className={`form-input ${errors.fullName ? 'form-input--error' : ''}`}
-                  />
-                  {errors.fullName && (
-                    <span className="form-error" role="alert">
-                      {errors.fullName}
-                    </span>
-                  )}
-                </div>
+              <form className="contact-form" onSubmit={handleSubmit} noValidate>
+                <input
+                  type="checkbox"
+                  name="botcheck"
+                  value={formData.botcheck}
+                  checked={Boolean(formData.botcheck)}
+                  onChange={(event) =>
+                    setFormData((prev) => ({ ...prev, botcheck: event.target.checked ? 'checked' : '' }))
+                  }
+                  style={{ display: 'none' }}
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                />
+                <div className="contact-row-two">
+                  <div className="form-field">
+                    <label htmlFor="contact-full-name" className="form-label">
+                      Full Name
+                    </label>
+                    <input
+                      ref={nameInputRef}
+                      id="contact-full-name"
+                      name="fullName"
+                      type="text"
+                      value={formData.fullName}
+                      onChange={handleChange}
+                      placeholder="Bluepeak"
+                      aria-invalid={Boolean(errors.fullName)}
+                      className={`form-input ${errors.fullName ? 'form-input--error' : ''}`}
+                    />
+                    {errors.fullName && (
+                      <span className="form-error" role="alert">
+                        {errors.fullName}
+                      </span>
+                    )}
+                  </div>
 
                 <div className="form-field">
                   <label htmlFor="contact-email" className="form-label">
@@ -254,24 +298,18 @@ export default function Contact({ nameInputRef, onBookCall, onSubmitInquiry }) {
                 )}
               </div>
 
-              {submittedData && (
-                <div className="form-status" role="status" aria-live="polite">
-                  <span>
-                    Inquiry validated and ready for{' '}
-                    <strong>{submittedData.service}</strong>. Connect an email
-                    service or send directly via your email app.
-                  </span>
-                  <a
-                    href={buildMailtoHref(submittedData)}
-                    className="form-status-mailto"
-                  >
-                    Send via email
-                  </a>
+              {submitStatus && (
+                <div
+                  className={submitStatus.type === 'error' ? 'form-error' : 'form-status'}
+                  role={submitStatus.type === 'error' ? 'alert' : 'status'}
+                  aria-live="polite"
+                >
+                  <span>{submitStatus.message}</span>
                 </div>
               )}
 
               <div className="contact-actions">
-                <button type="submit" className="btn-pill">
+                <button type="submit" className="btn-pill" disabled={isSubmitting}>
                   Send Project Inquiry
                 </button>
                 <ActionButtonPair
